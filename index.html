@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AccessLearn — Lecture notes made for everyone</title>
+  <meta name="description" content="Listen to your lecture notes, read them in a dyslexia-friendly layout, and study your way. Built for Nigerian university students.">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="index.html" class="logo" aria-label="AccessLearn home">Access<span>Learn</span></a>
+
+      <div class="a11y-bar" role="toolbar" aria-label="Reading settings">
+        <button id="dyslexiaToggle" class="toggle" type="button" aria-pressed="false">
+          <span class="toggle-dot" aria-hidden="true"></span>
+          Dyslexia-friendly mode
+        </button>
+        <div class="text-size" role="group" aria-label="Text size">
+          <button id="textSmaller" type="button" aria-label="Make text smaller">A−</button>
+          <button id="textLarger" type="button" aria-label="Make text larger">A+</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" class="container">
+    <section class="hero">
+      <h1>Your lecture notes, made for you.</h1>
+      <p class="lead">Upload a PDF and listen to it with a Nigerian voice. Read along in a calm, dyslexia-friendly layout. Study your way.</p>
+    </section>
+
+    <!-- STEP 1: ADD A NOTE -->
+    <section class="card" aria-labelledby="uploadTitle">
+      <h2 id="uploadTitle"><span class="step">1</span> Add your note</h2>
+
+      <label class="dropzone" id="dropzone" for="fileInput">
+        <input type="file" id="fileInput" accept=".pdf,.txt,application/pdf,text/plain">
+        <span class="dz-icon" aria-hidden="true">📄</span>
+        <span class="dz-title">Choose a PDF or text file</span>
+        <span class="dz-hint">or drag and drop it here</span>
+      </label>
+
+      <div class="field diagram-setting">
+        <label for="diagramMode">Diagrams and pictures</label>
+        <select id="diagramMode">
+          <option value="auto">Show pages that have diagrams (recommended)</option>
+          <option value="all">Show every page as a picture</option>
+          <option value="none">Text only</option>
+        </select>
+      </div>
+
+      <p id="fileStatus" class="status" role="status" aria-live="polite"></p>
+
+      <details class="paste">
+        <summary>Or paste text instead</summary>
+        <label for="pasteInput" class="visually-hidden">Paste your note text</label>
+        <textarea id="pasteInput" rows="6" placeholder="Paste your lecture note here…"></textarea>
+        <button id="usePaste" class="btn secondary" type="button">Use this text</button>
+      </details>
+    </section>
+
+    <!-- STEP 2: LISTEN -->
+    <section class="card" aria-labelledby="listenTitle">
+      <h2 id="listenTitle"><span class="step">2</span> Listen</h2>
+
+      <div class="player" role="group" aria-label="Playback controls">
+        <button id="prevBtn" class="btn" type="button" disabled aria-label="Previous sentence">⏮</button>
+        <button id="playBtn" class="btn primary" type="button" disabled>▶ Play</button>
+        <button id="stopBtn" class="btn" type="button" disabled>■ Stop</button>
+        <button id="nextBtn" class="btn" type="button" disabled aria-label="Next sentence">⏭</button>
+      </div>
+
+      <div class="player-settings">
+        <div class="field">
+          <label for="voiceSelect">Voice</label>
+          <select id="voiceSelect"></select>
+        </div>
+        <div class="field">
+          <label for="rateInput">Speed: <output id="rateValue" for="rateInput">1.0×</output></label>
+          <input type="range" id="rateInput" min="0.5" max="2" step="0.1" value="1">
+        </div>
+      </div>
+      <p id="voiceNote" class="hint"></p>
+    </section>
+
+    <!-- STEP 3: READ ALONG -->
+    <section class="card" aria-labelledby="readTitle">
+      <h2 id="readTitle"><span class="step">3</span> Read along</h2>
+      <p class="hint">Tip: click any sentence to start listening from there.</p>
+      <div id="reader" class="reader" tabindex="0" aria-label="Your note">
+        <p class="placeholder">Your note will appear here.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>AccessLearn — making university accessible for everyone. Built in Nigeria 🇳🇬</p>
+    </div>
+  </footer>
+
+  <!-- PDF.js reads text out of PDF files in the browser -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
