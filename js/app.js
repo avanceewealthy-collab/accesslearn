@@ -8,7 +8,7 @@
 
   /* Online Nigerian voices (YarnGPT) — served by server/tts-worker.js on Cloudflare.
      After you create the Worker, paste its address here (no slash at the end): */
-  const TTS_URL = 'https://accesslearn-tts.YOUR-SUBDOMAIN.workers.dev';
+  const TTS_URL = 'https://accesslearn-tts.avanceewealthy.workers.dev';
   const workerReady = !TTS_URL.includes('YOUR-SUBDOMAIN');
 
   // Filled in from the Worker when the page loads; this is the fallback
