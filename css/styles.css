@@ -250,6 +250,24 @@ h2 { font-size: 1.35rem; margin: 0 0 1rem; display: flex; align-items: center; g
   color: var(--green-dark);
 }
 
+/* ---------- AI diagram explanations ---------- */
+.explain-row { margin: -0.8em 0 1.6em; }
+.explain-btn { border-color: var(--accent); }
+.explain-btn:disabled { opacity: 0.7; cursor: progress; }
+.explain-msg { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.95rem; }
+
+.ai-explain {
+  margin: -0.8em 0 1.6em;
+  padding: 1rem 1.1rem;
+  border-radius: 10px;
+  background: #fff7e8;
+  border: 2px solid var(--accent);
+  color: #2b2b2b;
+}
+.ai-explain p { margin: 0 0 0.8em; }
+.ai-explain-title { font-weight: 700; color: var(--green-dark); }
+.ai-explain-note { font-size: 0.85rem; color: var(--muted); margin: 0 !important; }
+
 /* ---------- Footer ---------- */
 .site-footer { padding: 2rem 0; color: var(--muted); text-align: center; font-size: 0.95rem; }
 
