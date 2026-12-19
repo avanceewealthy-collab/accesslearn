@@ -6,13 +6,13 @@
 (() => {
   'use strict';
 
-  /* Online Nigerian voices — served by server/tts-worker.js on Cloudflare.
-     After you create the Worker, paste its address here: */
+  /* Online Nigerian voices (YarnGPT) — served by server/tts-worker.js on Cloudflare.
+     After you create the Worker, paste its address here (no slash at the end): */
   const TTS_URL = 'https://accesslearn-tts.YOUR-SUBDOMAIN.workers.dev';
-  const CLOUD_VOICES = [
-    { id: 'azure:en-NG-EzinneNeural', label: '🇳🇬 Ezinne — Nigerian, female' },
-    { id: 'azure:en-NG-AbeoNeural', label: '🇳🇬 Abeo — Nigerian, male' },
-  ];
+  const workerReady = !TTS_URL.includes('YOUR-SUBDOMAIN');
+
+  // Filled in from the Worker when the page loads; this is the fallback
+  let cloudVoices = [{ id: '', label: 'Nigerian voice (online)' }];
 
   const $ = (id) => document.getElementById(id);
   const els = {
@@ -324,7 +324,7 @@
   /* =======================================================
      FEATURE 1C: READ ALOUD
      Two kinds of voice:
-       - "azure:..."  online Nigerian voices (best, needs internet)
+       - "cloud:..."  online Nigerian voices from YarnGPT (best, needs internet)
        - "device:..." voices built into the student's phone/browser (free, offline)
      ======================================================= */
   const synth = window.speechSynthesis || null;
@@ -339,7 +339,7 @@
 
   const isNigerian = (v) => /en[-_]NG/i.test(v.lang) || /nigeria/i.test(v.name);
   const voiceRank = (v) => (isNigerian(v) ? 0 : /en[-_]GB/i.test(v.lang) ? 1 : 2);
-  const isCloud = () => els.voiceSelect.value.startsWith('azure:');
+  const isCloud = () => els.voiceSelect.value.startsWith('cloud:');
 
   function loadVoices() {
     deviceVoices = synth
@@ -348,12 +348,13 @@
         .sort((a, b) => voiceRank(a) - voiceRank(b))
       : [];
 
-    const previous = els.voiceSelect.value || store.get('voice', CLOUD_VOICES[0].id);
+    const firstCloud = 'cloud:' + cloudVoices[0].id;
+    const previous = els.voiceSelect.value || store.get('voice', firstCloud);
     els.voiceSelect.innerHTML = '';
 
     const cloudGroup = document.createElement('optgroup');
     cloudGroup.label = 'Nigerian voices — best quality (needs internet)';
-    CLOUD_VOICES.forEach((v) => cloudGroup.appendChild(new Option(v.label, v.id)));
+    cloudVoices.forEach((v) => cloudGroup.appendChild(new Option('🇳🇬 ' + v.label, 'cloud:' + v.id)));
     els.voiceSelect.appendChild(cloudGroup);
 
     if (deviceVoices.length) {
@@ -365,7 +366,7 @@
     }
 
     const exists = [...els.voiceSelect.options].some((o) => o.value === previous);
-    els.voiceSelect.value = exists ? previous : CLOUD_VOICES[0].id;
+    els.voiceSelect.value = exists ? previous : firstCloud;
     updateVoiceNote();
   }
 
@@ -376,11 +377,28 @@
     } else if (deviceVoices.some(isNigerian)) {
       els.voiceNote.textContent = '✓ Device voice. Works offline.';
     } else {
-      els.voiceNote.textContent = 'Device voice (works offline). For a Nigerian accent, choose Ezinne or Abeo above.';
+      els.voiceNote.textContent = 'Device voice (works offline). For a Nigerian accent, choose a voice from the Nigerian list above.';
+    }
+  }
+
+  // Ask the Worker which Nigerian voices YarnGPT offers right now
+  async function loadCloudVoices() {
+    if (!workerReady) return;
+    try {
+      const res = await fetch(TTS_URL + '/voices');
+      if (!res.ok) throw new Error('voices ' + res.status);
+      const data = await res.json();
+      if (Array.isArray(data.voices) && data.voices.length) {
+        cloudVoices = data.voices.map((v) => ({ id: v.id, label: v.label }));
+        loadVoices();
+      }
+    } catch (err) {
+      console.warn('Could not load Nigerian voices:', err);
     }
   }
 
   loadVoices();
+  loadCloudVoices();
   if (synth) synth.addEventListener('voiceschanged', loadVoices);
 
   function highlight(i) {
@@ -412,7 +430,7 @@
   /* ----- Device voice (Web Speech API) ----- */
   function speakDevice(i, myRun) {
     if (!synth) {
-      updateVoiceNote('This browser has no built-in voices. Please choose Ezinne or Abeo.');
+      updateVoiceNote('This browser has no built-in voices. Please choose a Nigerian voice.');
       pauseReading();
       return;
     }
@@ -432,18 +450,19 @@
 
   /* ----- Online Nigerian voice ----- */
   function fetchAudio(i) {
-    const voice = els.voiceSelect.value.replace(/^azure:/, '');
+    const voice = els.voiceSelect.value.replace(/^cloud:/, '');
     const key = voice + '|' + i;
-    if (TTS_URL.includes('YOUR-SUBDOMAIN')) {
+    if (!workerReady) {
       return Promise.reject(new Error('Worker address not added to app.js yet'));
     }
     if (!audioCache.has(key)) {
-      const request = fetch(TTS_URL, {
+      const request = fetch(TTS_URL + '/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: sentences[i], voice }),
       }).then(async (res) => {
         const type = res.headers.get('content-type') || '';
+        if (res.status === 402) throw new Error('OUT_OF_CREDITS');
         if (!res.ok || !type.includes('audio')) throw new Error(`Voice service error (${res.status})`);
         return URL.createObjectURL(await res.blob());
       });
@@ -468,7 +487,9 @@
       // Fall back to a device voice so the student is never left in silence
       if (synth && deviceVoices.length) {
         els.voiceSelect.value = 'device:' + deviceVoices[0].name;
-        updateVoiceNote('The online Nigerian voice is not available right now (no internet, or not set up yet), so a device voice is reading instead.');
+        updateVoiceNote(err.message === 'OUT_OF_CREDITS'
+          ? 'The Nigerian voice has used up its credits for now, so a device voice is reading instead.'
+          : 'The online Nigerian voice is not available right now (no internet, or not set up yet), so a device voice is reading instead.');
         speakDevice(i, myRun);
       } else {
         updateVoiceNote('The online Nigerian voice is not available right now. Check your internet connection.');
