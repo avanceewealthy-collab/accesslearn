@@ -15,22 +15,23 @@ server/tts-worker.js    Nigerian voice service — runs on Cloudflare, NOT on Gi
 ## How it's hosted
 
 - **Website** → GitHub Pages (free, no badge).
-- **Nigerian voice** → a free Cloudflare Worker. GitHub Pages can't run server code,
-  and the Azure key must never be in `app.js` (anyone could copy it from your live site
-  and use up your quota). The Worker holds the key and sends back audio.
-- **Forms** (contact, waitlist, feedback) → Formspree, as you already use.
+- **Nigerian voice** → YarnGPT (yarngpt.ai), a Nigerian text-to-speech service.
+  It pays with Visa, Mastercard, **Verve** or bank transfer via Paystack, and also
+  speaks Pidgin, Yoruba, Igbo and Hausa.
+- **Voice server** → a free Cloudflare Worker. GitHub Pages can't run server code, and
+  the YarnGPT key must never be in `app.js` (anyone could copy it from your live site
+  and spend your credits). The Worker holds the key and sends back audio.
+- **Forms** (contact, waitlist, feedback) → Formspree.
 
-## 1. Get your Azure Speech key
+## 1. Get your YarnGPT API key
 
-Free tier: 0.5 million characters of speech per month (roughly 200 pages of notes).
+1. Sign up free at https://yarngpt.ai (use avanceewealthy@gmail.com).
+2. Open your **Account** page → create an **API key**. It starts with `sk_live_`.
+   The full key is shown **only once** — copy it into Notepad straight away.
+3. Check **Plans & credits** to see how many credits you have. Top up with your
+   Verve card or bank transfer when you need more.
 
-1. Create a free account at https://azure.microsoft.com/free
-   (Azure asks for a card to verify you; if your naira card is declined, try a dollar card).
-2. In the Azure portal, search **Speech service** → **Create**.
-   - Pricing tier: **Free F0**
-   - Region: **West Europe** (or another region close to Nigeria)
-3. Open the resource → **Keys and Endpoint**. Copy **KEY 1** and the **Location/Region**
-   (e.g. `westeurope`).
+Keep the key private: don't paste it in chat, WhatsApp, or any file in this project.
 
 ## 2. Create the Cloudflare Worker (no coding tools needed)
 
@@ -41,17 +42,16 @@ Free tier: 0.5 million characters of speech per month (roughly 200 pages of note
 4. Go to the Worker's **Settings → Variables and Secrets** and add:
    | Name | Type | Value |
    |---|---|---|
-   | `AZURE_SPEECH_KEY` | Secret | your KEY 1 |
-   | `AZURE_SPEECH_REGION` | Text | e.g. `westeurope` |
-   | `ALLOWED_ORIGINS` | Text | `https://YOURNAME.github.io,http://127.0.0.1:5500` |
-
-   `ALLOWED_ORIGINS` is the list of sites allowed to use your voice: your GitHub Pages
-   address (just `https://YOURNAME.github.io` — no repo name or slash at the end) plus
-   VS Code Live Server for testing. Add your own domain here later if you buy one.
+   | `YARNGPT_API_KEY` | Secret | your `sk_live_…` key |
+   | `ALLOWED_ORIGINS` | Text | `https://avanceewealthy-collab.github.io,http://127.0.0.1:5500` |
 5. Copy the Worker's address (looks like `https://accesslearn-tts.YOURNAME.workers.dev`).
-6. In `js/app.js`, near the top, replace the `TTS_URL` value with that address.
+   Test it: open that address + `/voices` in your browser — you should see a list of voices.
+   (If it says "Forbidden", that's fine — it means the protection works; the site itself
+   will still be allowed.)
+6. In `js/app.js`, near the top, replace the `TTS_URL` value with the Worker address
+   (no slash at the end).
 
-Now Ezinne and Abeo work both on Live Server and on your live site.
+The Nigerian voices then appear at the top of the voice list on your site.
 
 ## 3. Put the site live on GitHub Pages
 
@@ -70,6 +70,6 @@ diagrams (default), every page, or text only.
 ## Security note
 
 `ALLOWED_ORIGINS` stops other websites from using your voice service, but a determined
-person could still call it directly. That's fine for now (the free tier simply stops
-when it runs out). When we add student accounts and subscriptions, the Worker will
+person could still call it directly. That's fine for now (YarnGPT simply stops when
+credits run out, and the site falls back to a device voice). When we add student accounts and subscriptions, the Worker will
 also check that the person is logged in.
