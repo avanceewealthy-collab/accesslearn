@@ -21,6 +21,8 @@ server/tts-worker.js    Nigerian voice service — runs on Cloudflare, NOT on Gi
 - **Voice server** → a free Cloudflare Worker. GitHub Pages can't run server code, and
   the YarnGPT key must never be in `app.js` (anyone could copy it from your live site
   and spend your credits). The Worker holds the key and sends back audio.
+- **AI diagram explanations** → Google Gemini API (free tier, no card needed), called
+  through the same Cloudflare Worker.
 - **Forms** (contact, waitlist, feedback) → Formspree.
 
 ## 1. Get your YarnGPT API key
@@ -52,6 +54,47 @@ Keep the key private: don't paste it in chat, WhatsApp, or any file in this proj
    (no slash at the end).
 
 The Nigerian voices then appear at the top of the voice list on your site.
+
+
+## 2b. Add AI diagram explanations (Google Gemini)
+
+1. Go to https://aistudio.google.com and sign in with your Gmail.
+2. Click **Get API key → Create API key**. Copy it into Notepad (keep it private).
+3. In Cloudflare, open the Worker → **Edit code** → replace everything with the new
+   `server/tts-worker.js` → **Deploy**.
+4. Worker **Settings → Variables and Secrets → + Add**:
+   `GEMINI_API_KEY` = your key, with **Secret ticked**. Deploy.
+
+Each student gets **3 free diagram explanations per day** on their device
+(change `FREE_AI_PER_DAY` near the top of `js/app.js`). When we add accounts and
+Paystack, Premium students will get unlimited explanations.
+
+Note: on Gemini's free tier, Google may use what you send to improve its products.
+That's fine for lecture notes, but don't let students upload private documents for
+explanation. Moving to Gemini's paid tier later removes this.
+
+## How the site reads notes aloud
+
+Three layers work together so notes sound the way a coursemate would read them:
+
+1. **PDF reading** (`js/app.js`, `itemsToText`): rebuilds each page's text and recovers
+   superscripts and subscripts from their position on the page (so x² isn't read as "x2"),
+   fixes spacing and joins words split by a hyphen at the end of a line.
+2. **Rules** (`js/readable.js`): free and instant. Turns symbols, maths, units, chemistry,
+   money, dates, Roman numerals, titles, abbreviations and ~300 acronyms into words.
+   The text on screen never changes.
+3. **AI for maths** (Worker `/speakmath`, Gemini): in the background, sentences that
+   look like maths are sent (40 at a time) to the AI, which writes them out exactly as a
+   lecturer would say them. If the AI isn't set up, busy or offline, the rules are used.
+
+To add an acronym, abbreviation or symbol, add a line to the matching list at the top of
+`js/readable.js`. Then check nothing broke by running, in the VS Code terminal:
+
+```
+node tests/readable.test.js
+```
+
+You can add your own examples to `tests/readable.test.js` too.
 
 ## 3. Put the site live on GitHub Pages
 
