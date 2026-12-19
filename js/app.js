@@ -14,6 +14,16 @@
   // Filled in from the Worker when the page loads; this is the fallback
   let cloudVoices = [{ id: '', label: 'Nigerian voice (online)' }];
 
+  // AI diagram explanations: free uses per day on each device (Premium will remove the limit)
+  const FREE_AI_PER_DAY = 3;
+
+  // Turns symbols into words for the voice (see js/readable.js)
+  const speakable = window.makeSpeakable || ((t) => t);
+  const isMathy = window.isMathySentence || (() => false);
+  const mathSpoken = new Map();   // sentence -> how the AI says it (maths only)
+  const mathPending = new Set();
+  const spokenText = (i) => mathSpoken.get(sentences[i]) || speakable(sentences[i]);
+
   const $ = (id) => document.getElementById(id);
   const els = {
     dyslexiaToggle: $('dyslexiaToggle'),
@@ -87,6 +97,8 @@
   let pdfDoc = null;               // the open PDF (kept so we can draw pages)
   let pageInfos = [];              // [{ number, text, hasGraphics }]
   const pageImages = new Map();    // page number -> picture URL
+  const explanations = new Map();  // page number -> AI explanation text
+  let lastPages = [];              // what the reader is currently showing
 
   els.diagramMode.value = store.get('diagramMode', 'auto');
 
@@ -98,6 +110,7 @@
   function clearDocument() {
     pageImages.forEach((url) => URL.revokeObjectURL(url));
     pageImages.clear();
+    explanations.clear();
     if (pdfDoc) { pdfDoc.destroy(); pdfDoc = null; }
     pageInfos = [];
   }
@@ -118,8 +131,7 @@
 
       // 1. Text
       const content = await page.getTextContent();
-      let text = '';
-      for (const item of content.items) text += item.str + (item.hasEOL ? '\n' : ' ');
+      const text = itemsToText(content.items);
 
       // 2. Pictures (photos, scanned images) and drawn diagrams (lots of lines/shapes)
       const ops = await page.getOperatorList();
@@ -131,6 +143,55 @@
       }
       pageInfos.push({ number: n, text, hasGraphics: images > 0 || shapes >= 15 });
     }
+  }
+
+  /* Rebuilds a page's text from the pieces pdf.js gives us.
+     Small raised text becomes a superscript (x²), small lowered text a subscript (I₁),
+     and spaces are only added where there is a real gap on the page. */
+  const SUP_MAP = { 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹', '+': '⁺', '-': '⁻', '−': '⁻', '=': '⁼', '(': '⁽', ')': '⁾', n: 'ⁿ', i: 'ⁱ', x: 'ˣ', y: 'ʸ' };
+  const SUB_MAP = { 0: '₀', 1: '₁', 2: '₂', 3: '₃', 4: '₄', 5: '₅', 6: '₆', 7: '₇', 8: '₈', 9: '₉', '+': '₊', '-': '₋', '−': '₋', '=': '₌', '(': '₍', ')': '₎', a: 'ₐ', e: 'ₑ', o: 'ₒ', x: 'ₓ', h: 'ₕ', k: 'ₖ', l: 'ₗ', m: 'ₘ', n: 'ₙ', p: 'ₚ', s: 'ₛ', t: 'ₜ', i: 'ᵢ', j: 'ⱼ', r: 'ᵣ', u: 'ᵤ', v: 'ᵥ' };
+  function toScript(str, map, mark) {
+    const s = str.trim();
+    const chars = [...s];
+    return chars.every((c) => map[c]) ? chars.map((c) => map[c]).join('') : `${mark}{${s}}`;
+  }
+
+  function itemsToText(items) {
+    let out = '';
+    let base = null;     // size and height of normal text on this line
+    let lastEnd = null;  // where the previous piece ended (x)
+    let lastSize = 0;
+    for (const item of items) {
+      const str = item.str || '';
+      const tr = item.transform || [1, 0, 0, 1, 0, 0];
+      const size = Math.hypot(tr[2], tr[3]) || item.height || 10;
+      const x = tr[4];
+      const y = tr[5];
+      if (!str) {
+        if (item.hasEOL) { out += '\n'; base = null; lastEnd = null; }
+        continue;
+      }
+
+      let piece = str;
+      let script = false;
+      if (base && str.trim() && str.trim().length <= 8 && size < base.size * 0.88) {
+        const dy = y - base.y;
+        if (dy > base.size * 0.15 && dy < base.size * 0.9) { piece = toScript(str, SUP_MAP, '^'); script = true; }
+        else if (dy < -base.size * 0.06 && dy > -base.size * 0.7) { piece = toScript(str, SUB_MAP, '_'); script = true; }
+      }
+      if (!script) base = { y, size };
+
+      if (out && !/\s$/.test(out) && !/^\s/.test(piece) && !script) {
+        const gap = lastEnd == null ? Infinity : x - lastEnd;
+        const big = Math.max(lastSize, size);
+        if (lastEnd == null || gap > big * 0.12 || gap < -big * 2) out += ' ';
+      }
+      out += piece;
+      lastEnd = item.width ? x + item.width : null;
+      lastSize = size;
+      if (item.hasEOL) { out += '\n'; base = null; lastEnd = null; }
+    }
+    return out;
   }
 
   // Draws a PDF page as a picture (only when needed, then remembered)
@@ -243,23 +304,35 @@
     return parts;
   }
 
-  function splitIntoParagraphs(text) {
+  // Full stops that do NOT end a sentence (Dr. Okafor, 3.5, e.g., U.S.A.)
+  const DOT = '\u2024'; // placeholder, turned back into "." after splitting
+  function protectDots(text) {
     return text
+      .replace(/\.{2,}/g, (m) => DOT.repeat(m.length))          // ...... leaders and ellipses
+      .replace(/(\d)\.(\d)/g, `$1${DOT}$2`)
+      .replace(/\b(?:[A-Za-z]\.){2,}/g, (m) => m.replace(/\./g, DOT))
+      .replace(/\b(Dr|Prof|Engr|Mr|Mrs|Ms|Dept|Univ|Govt|Assoc|Fig|Eq|No|vs|approx|cf|viz|al|pp|St|Mt|Jan|Feb|Aug|Sept|Oct|Nov|Dec)\.(?=\s)/g, `$1${DOT}`);
+  }
+
+  function splitIntoParagraphs(text) {
+    return protectDots(text)
       .replace(/\r/g, '')
+      .replace(/([a-z])-[ \t]*\n[ \t]*([a-z])/g, '$1$2')
       .replace(/[ \t]+/g, ' ')
       .split(/\n\s*\n/)
       .map((p) => p.replace(/\s*\n\s*/g, ' ').trim())
       .filter(Boolean)
       .map((p) =>
         (p.match(/[^.!?]+[.!?]*["')\]]*\s*/g) || [p])
-          .map((s) => s.trim())
+          .map((s) => s.trim().split(DOT).join('.'))
           .filter(Boolean)
           .flatMap((s) => chunkLong(s)));
   }
 
-  function addSentence(parent, text) {
+  function addSentence(parent, text, explainPage) {
     const span = document.createElement('span');
     span.className = 'sentence';
+    if (explainPage) span.dataset.explainPage = explainPage;
     span.textContent = text + ' ';
     span.dataset.index = sentences.length;
     sentences.push(text);
@@ -268,6 +341,7 @@
   }
 
   function renderReader(pages) {
+    lastPages = pages;
     clearAudioCache();
     sentences = [];
     sentenceEls = [];
@@ -287,6 +361,9 @@
         addSentence(note, pg.text.trim()
           ? `Page ${pg.number} has a diagram or picture, shown below.`
           : `Page ${pg.number} has no readable text. It may be a scanned page or a picture, shown below.`);
+        if (!explanations.has(pg.number)) {
+          addSentence(note, 'Press the Explain button under it to hear what it shows.');
+        }
         els.reader.appendChild(note);
 
         const fig = document.createElement('figure');
@@ -304,22 +381,122 @@
         link.appendChild(img);
         fig.append(link, cap);
         els.reader.appendChild(fig);
+
+        if (explanations.has(pg.number)) {
+          // The AI explanation, shown and read aloud like the rest of the note
+          const box = document.createElement('div');
+          box.className = 'ai-explain';
+          const title = document.createElement('p');
+          title.className = 'ai-explain-title';
+          addSentence(title, `Explanation of the diagram on page ${pg.number}.`, pg.number);
+          box.appendChild(title);
+          splitIntoParagraphs(explanations.get(pg.number)).forEach((para) => {
+            const p = document.createElement('p');
+            para.forEach((s) => addSentence(p, s, pg.number));
+            box.appendChild(p);
+          });
+          const tag = document.createElement('p');
+          tag.className = 'ai-explain-note';
+          tag.textContent = 'Explained by AI. It can make mistakes, so check important details with your lecturer.';
+          box.appendChild(tag);
+          els.reader.appendChild(box);
+        } else if (pdfDoc) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'btn explain-btn';
+          btn.dataset.explain = pg.number;
+          btn.textContent = '✨ Explain this diagram';
+          const msg = document.createElement('p');
+          msg.className = 'explain-msg';
+          msg.setAttribute('role', 'status');
+          const wrap = document.createElement('div');
+          wrap.className = 'explain-row';
+          wrap.append(btn, msg);
+          els.reader.appendChild(wrap);
+        }
       }
     });
 
     if (!els.reader.children.length) {
       els.reader.innerHTML = '<p class="placeholder">Your note will appear here.</p>';
     }
+    improveMaths();
     current = 0;
     updateButtons();
   }
 
   // Click a sentence to start reading from it
   els.reader.addEventListener('click', (e) => {
+    const explainBtn = e.target.closest('.explain-btn');
+    if (explainBtn) { explainPage(Number(explainBtn.dataset.explain), explainBtn); return; }
     const span = e.target.closest('.sentence');
     if (!span) return;
     playFrom(Number(span.dataset.index));
   });
+
+  /* =======================================================
+     FEATURE 3 (PREVIEW): AI EXPLAINS DIAGRAMS
+     ======================================================= */
+  const today = () => new Date().toISOString().slice(0, 10);
+  function aiUsesToday() {
+    const u = store.get('aiUses', null);
+    return u && u.date === today() ? u.count : 0;
+  }
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function explainPage(n, btn) {
+    const msg = btn.parentElement.querySelector('.explain-msg');
+    const label = btn.textContent;
+
+    if (!workerReady) { msg.textContent = 'The AI service is not connected yet.'; return; }
+    const used = aiUsesToday();
+    if (used >= FREE_AI_PER_DAY) {
+      msg.textContent = `You've used your ${FREE_AI_PER_DAY} free diagram explanations for today. ` +
+        'Come back tomorrow, or upgrade to Premium (coming soon) for unlimited explanations.';
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = '✨ Explaining… (a few seconds)';
+    msg.textContent = '';
+    try {
+      const image = await getPageImage(n);
+      const blob = await (await fetch(image)).blob();
+      const res = await fetch(TTS_URL + '/describe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image: await blobToBase64(blob), mime: blob.type || 'image/jpeg' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.text) throw new Error(data.error || 'AI error ' + res.status);
+
+      explanations.set(n, data.text);
+      store.set('aiUses', { date: today(), count: used + 1 });
+
+      // Show the explanation and read it out straight away
+      stopReading();
+      renderReader(lastPages);
+      const first = sentenceEls.findIndex((el) => el.dataset.explainPage === String(n));
+      if (first >= 0) playFrom(first);
+      const left = FREE_AI_PER_DAY - used - 1;
+      setStatus(`✓ Diagram on page ${n} explained. ${left} free explanation${left === 1 ? '' : 's'} left today.`);
+    } catch (err) {
+      console.warn(err);
+      btn.disabled = false;
+      btn.textContent = label;
+      msg.textContent = err.message === 'BUSY'
+        ? 'The AI is busy right now. Please try again in a minute.'
+        : "Sorry, we couldn't explain this diagram right now. Check your internet and try again.";
+    }
+  }
 
   /* =======================================================
      FEATURE 1C: READ ALOUD
@@ -434,7 +611,7 @@
       pauseReading();
       return;
     }
-    const u = new SpeechSynthesisUtterance(sentences[i]);
+    const u = new SpeechSynthesisUtterance(spokenText(i));
     const name = els.voiceSelect.value.replace(/^device:/, '');
     const voice = deviceVoices.find((v) => v.name === name);
     if (voice) { u.voice = voice; u.lang = voice.lang; }
@@ -459,7 +636,7 @@
       const request = fetch(TTS_URL + '/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: sentences[i], voice }),
+        body: JSON.stringify({ text: spokenText(i), voice }),
       }).then(async (res) => {
         const type = res.headers.get('content-type') || '';
         if (res.status === 402) throw new Error('OUT_OF_CREDITS');
@@ -501,6 +678,55 @@
   audio.addEventListener('ended', () => {
     if (isPlaying && audioRun === runId) speak(current + 1);
   });
+
+  /* AI maths reading: sends only maths-heavy sentences, 40 at a time, in the background.
+     If the AI isn't set up, busy or offline, the rules in readable.js are used instead. */
+  let mathRun = 0;
+  async function improveMaths() {
+    if (!workerReady) return;
+    const run = ++mathRun;
+    const todo = [...new Set(sentences)]
+      .filter((s) => s.length <= 600 && isMathy(s) && !mathSpoken.has(s) && !mathPending.has(s))
+      .slice(0, 400);
+    for (let b = 0; b < todo.length && run === mathRun; b += 40) {
+      const batch = todo.slice(b, b + 40);
+      batch.forEach((s) => mathPending.add(s));
+      let res = null;
+      try {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          res = await fetch(TTS_URL + '/speakmath', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sentences: batch }),
+          });
+          if (res.status === 429 && attempt === 0) { await new Promise((r) => setTimeout(r, 20000)); continue; }
+          break;
+        }
+        if (!res || !res.ok) return;                      // AI not available: keep using the rules
+        const data = await res.json().catch(() => ({}));
+        if (!Array.isArray(data.spoken) || data.spoken.length !== batch.length) return;
+        batch.forEach((s, k) => {
+          const said = String(data.spoken[k] || '').trim();
+          if (said) mathSpoken.set(s, speakable(said));
+        });
+        sentences.forEach((s, i) => { if (batch.includes(s) && i !== current) dropAudio(i); });
+      } catch (err) {
+        console.warn('Maths reading AI unavailable:', err);
+        return;
+      } finally {
+        batch.forEach((s) => mathPending.delete(s));
+      }
+    }
+  }
+
+  function dropAudio(i) {
+    for (const key of [...audioCache.keys()]) {
+      if (key.endsWith('|' + i)) {
+        audioCache.get(key).then((url) => URL.revokeObjectURL(url)).catch(() => {});
+        audioCache.delete(key);
+      }
+    }
+  }
 
   function clearAudioCache() {
     audioCache.forEach((p) => p.then((url) => URL.revokeObjectURL(url)).catch(() => {}));
